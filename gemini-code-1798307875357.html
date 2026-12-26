@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photo Booth LDR — Supabase Test</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen p-6">
+  <div class="max-w-xl mx-auto space-y-4 rounded-2xl border border-white/10 bg-white/5 p-5">
+    <h1 class="text-xl font-bold">Photo Booth LDR (Supabase UMD)</h1>
+    <p class="text-sm text-zinc-400">Status: <span id="status" class="text-amber-300">Belum connect</span></p>
+
+    <div class="flex gap-2">
+      <input id="roomInput" value="LDR123" class="flex-1 px-3 py-2 rounded-xl bg-black/40 border border-white/15 font-mono uppercase" />
+      <button id="btnConnect" class="px-4 py-2 rounded-xl bg-rose-500 font-semibold">Connect</button>
+      <button id="btnPing" class="px-4 py-2 rounded-xl bg-white/15 font-semibold">Kirim Ping</button>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3">
+      <video id="localVideo" autoplay playsinline muted class="w-full aspect-[3/4] rounded-xl bg-black object-cover"></video>
+      <img id="remoteImg" alt="Foto pasangan" class="w-full aspect-[3/4] rounded-xl bg-black object-cover" />
+    </div>
+
+    <div class="flex gap-2">
+      <button id="btnCam" class="px-4 py-2 rounded-xl bg-white/10 text-sm">Aktifkan Kamera</button>
+      <button id="btnSnap" class="px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 font-bold text-sm">Jepret &amp; Kirim</button>
+    </div>
+
+    <pre id="log" class="text-xs bg-black/50 p-3 rounded-xl h-36 overflow-auto text-zinc-300"></pre>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://bkzdgodxanwweeknwgkl.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_4p-uCK0h98q1o4M004yGZg_sF4kO3BS';
+
+    const logEl = document.getElementById('log');
+    const statusEl = document.getElementById('status');
+    const log = (m) => { logEl.textContent += `[${new Date().toLocaleTimeString()}] ${m}\n`; logEl.scrollTop = logEl.scrollHeight; };
+
+    if (!window.supabase?.createClient) {
+      log('ERROR: Library Supabase UMD gagal dimuat (cek blokir CDN / jaringan).');
+    }
+
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    let channel = null;
+    let isSub = false;
+
+    async function connectRoom() {
+      const code = (document.getElementById('roomInput').value || 'LDR123').trim().toUpperCase();
+      if (channel) await sb.removeChannel(channel);
+      isSub = false;
+      statusEl.textContent = `Connecting ${code}...`;
+      log(`Connecting to photobooth-${code}`);
+
+      channel = sb.channel(`photobooth-${code}`, { config: { broadcast: { self: false } } });
+      channel.on('broadcast', { event: 'msg' }, ({ payload }) => {
+        log(`Terima: ${payload?.type || 'unknown'}`);
+        if (payload?.type === 'photo' && payload.dataUrl) {
+          document.getElementById('remoteImg').src = payload.dataUrl;
+        }
+      });
+
+      channel.subscribe((st, err) => {
+        statusEl.textContent = `${code}: ${st}`;
+        log(`Channel status: ${st}${err ? ' | ' + err.message : ''}`);
+        isSub = st === 'SUBSCRIBED';
+      });
+    }
+
+    document.getElementById('btnConnect').addEventListener('click', connectRoom);
+    document.getElementById('btnPing').addEventListener('click', async () => {
+      if (!channel || !isSub) return log('Belum SUBSCRIBED.');
+      const r = await channel.send({ type: 'broadcast', event: 'msg', payload: { type: 'ping' } });
+      log(`Kirim ping: ${r}`);
+    });
+
+    document.getElementById('btnCam').addEventListener('click', async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        document.getElementById('localVideo').srcObject = stream;
+        log('Kamera aktif.');
+      } catch (e) {
+        log(`Kamera gagal: ${e.message}`);
+      }
+    });
+
+    document.getElementById('btnSnap').addEventListener('click', async () => {
+      const v = document.getElementById('localVideo');
+      if (!v.videoWidth) return log('Aktifkan kamera dulu.');
+      const c = document.createElement('canvas');
+      c.width = 360; c.height = 480;
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.5);
+      if (!channel || !isSub) return log('Belum SUBSCRIBED.');
+      const r = await channel.send({ type: 'broadcast', event: 'msg', payload: { type: 'photo', dataUrl } });
+      log(`Kirim foto: ${r}`);
+    });
+  </script>
+</body>
+</html>
